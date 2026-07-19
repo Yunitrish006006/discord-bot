@@ -114,6 +114,11 @@ export async function sendDiscordMessage({
 
   try {
     await enqueueDeletion(env, createdChannelId, messageId);
+    console.log('discord_message_deletion_scheduled', JSON.stringify({
+      channel_id: createdChannelId,
+      message_id: messageId,
+      delay_seconds: DELETION_DELAY_SECONDS,
+    }));
     return { sent: true, deletionScheduled: true };
   } catch (error) {
     console.error('Discord message sent but deletion could not be scheduled:', error);

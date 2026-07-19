@@ -37,7 +37,9 @@ npx wrangler secret put DISCORD_TOKEN
 npx wrangler secret put MINECRAFT_API_KEY
 ```
 
-Existing deployments that still use the legacy names `DISCORD_BOT_TOKEN` and `MC_API_KEY` remain supported. The canonical names above take precedence when both forms are configured.
+Existing deployments that still use the legacy names `DISCORD_BOT_TOKEN` and `MC_API_KEY` remain supported. `DISCORD_TOKEN` takes precedence over its legacy alias. Minecraft authentication accepts both configured API keys so the canonical key can be added and tested before the legacy key is retired.
+
+Successful temporary-message scheduling and terminal deletion emit the structured log markers `discord_message_deletion_scheduled` and `discord_message_deletion_terminal`. Their payloads contain only Discord channel/message IDs, delay or HTTP status; credentials are never logged.
 
 Then verify and deploy:
 

@@ -1,12 +1,16 @@
-function firstConfiguredSecret(env, names) {
-  for (const name of names) {
-    const value = env?.[name];
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
-    }
-  }
+function configuredSecrets(env, names) {
+  return [
+    ...new Set(
+      names
+        .map((name) => env?.[name])
+        .filter((value) => typeof value === 'string' && value.trim())
+        .map((value) => value.trim())
+    ),
+  ];
+}
 
-  return '';
+function firstConfiguredSecret(env, names) {
+  return configuredSecrets(env, names)[0] || '';
 }
 
 export function getDiscordToken(env) {
@@ -14,5 +18,9 @@ export function getDiscordToken(env) {
 }
 
 export function getMinecraftApiKey(env) {
-  return firstConfiguredSecret(env, ['MINECRAFT_API_KEY', 'MC_API_KEY']);
+  return getMinecraftApiKeys(env)[0] || '';
+}
+
+export function getMinecraftApiKeys(env) {
+  return configuredSecrets(env, ['MINECRAFT_API_KEY', 'MC_API_KEY']);
 }

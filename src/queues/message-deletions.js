@@ -72,6 +72,11 @@ export async function processDeletionMessage(
   }
 
   if (response.status === 204 || response.status === 404) {
+    console.log('discord_message_deletion_terminal', JSON.stringify({
+      channel_id: channelId,
+      message_id: messageId,
+      status: response.status,
+    }));
     message.ack();
     return;
   }

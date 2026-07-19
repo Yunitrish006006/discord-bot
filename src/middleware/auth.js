@@ -1,4 +1,4 @@
-import { getMinecraftApiKey } from '../config/secrets.js';
+import { getMinecraftApiKeys } from '../config/secrets.js';
 
 /**
  * Minecraft API Key 認證中介層
@@ -6,9 +6,9 @@ import { getMinecraftApiKey } from '../config/secrets.js';
  */
 export function authenticateMinecraft(request, env) {
   const apiKey = request.headers.get('X-API-Key');
-  const configuredApiKey = getMinecraftApiKey(env);
+  const configuredApiKeys = getMinecraftApiKeys(env);
 
-  if (!apiKey || !configuredApiKey || apiKey !== configuredApiKey) {
+  if (!apiKey || !configuredApiKeys.includes(apiKey)) {
     return Response.json(
       { success: false, error: 'Unauthorized' },
       { status: 401 }
