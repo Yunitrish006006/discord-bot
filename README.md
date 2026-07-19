@@ -37,6 +37,8 @@ npx wrangler secret put DISCORD_TOKEN
 npx wrangler secret put MINECRAFT_API_KEY
 ```
 
+Existing deployments that still use the legacy names `DISCORD_BOT_TOKEN` and `MC_API_KEY` remain supported. The canonical names above take precedence when both forms are configured.
+
 Then verify and deploy:
 
 ```sh

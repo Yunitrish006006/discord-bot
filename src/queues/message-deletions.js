@@ -1,3 +1,5 @@
+import { getDiscordToken } from '../config/secrets.js';
+
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const MAX_RATE_LIMIT_DELAY_SECONDS = 24 * 60 * 60;
 const MAX_TRANSIENT_DELAY_SECONDS = 5 * 60;
@@ -46,7 +48,7 @@ export async function processDeletionMessage(
     return;
   }
 
-  const token = env.DISCORD_TOKEN?.trim();
+  const token = getDiscordToken(env);
   if (!token) {
     console.error('Discarding Discord deletion because DISCORD_TOKEN is unavailable');
     message.ack();

@@ -4,6 +4,7 @@ import {
   InteractionResponseFlags,
 } from 'discord-interactions';
 import { CommandNames } from '../commands.js';
+import { getDiscordToken } from '../config/secrets.js';
 
 /**
  * 處理 Discord 互動（Slash Commands + Message Components）
@@ -434,7 +435,7 @@ async function handleSetChannelCommand(interaction, env) {
         let channelName = channelId;
         try {
             const chRes = await fetch(`https://discord.com/api/v10/channels/${channelId}`, {
-                headers: { Authorization: `Bot ${env.DISCORD_TOKEN}` },
+                headers: { Authorization: `Bot ${getDiscordToken(env)}` },
             });
             if (chRes.ok) {
                 const chData = await chRes.json();
@@ -657,7 +658,7 @@ async function handleTagRoleButton(interaction, env) {
         const res = await fetch(url, {
             method,
             headers: {
-                Authorization: `Bot ${env.DISCORD_TOKEN}`,
+                Authorization: `Bot ${getDiscordToken(env)}`,
                 'Content-Type': 'application/json',
             },
         });

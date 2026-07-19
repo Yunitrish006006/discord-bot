@@ -1,3 +1,5 @@
+import { getDiscordToken } from '../config/secrets.js';
+
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 
 export const DELETION_DELAY_SECONDS = 600;
@@ -69,7 +71,7 @@ export async function sendDiscordMessage({
   temporary = false,
   fetchImpl = fetch,
 }) {
-  const token = env.DISCORD_TOKEN?.trim();
+  const token = getDiscordToken(env);
   if (!token) {
     throw new Error('DISCORD_TOKEN is unavailable');
   }
