@@ -2,6 +2,7 @@ import { AutoRouter } from 'itty-router';
 import { verifyDiscordRequest } from './middleware/verify.js';
 import { authenticateMinecraft } from './middleware/auth.js';
 import { handleDiscordInteraction } from './handlers/discord.js';
+import { handleMessageDeletionQueue } from './queues/message-deletions.js';
 import {
   postChat,
   getMessages,
@@ -80,5 +81,8 @@ router.all('*', () => {
   return new Response('Not Found', { status: 404 });
 });
 
-// Worker 入口
-export default { ...router };
+// Worker 入口：同一個 Worker 同時處理 HTTP 與延遲刪除 Queue。
+export default {
+  ...router,
+  queue: handleMessageDeletionQueue,
+};

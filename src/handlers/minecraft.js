@@ -1,3 +1,9 @@
+import {
+  isTemporaryEvent,
+  resolveDiscordChannelIds,
+  sendDiscordMessages,
+} from '../services/discord-messages.js';
+
 /**
  * Minecraft REST API 端點處理
  * 所有端點都需要通過 API Key 認證（在 server.js 中介層處理）
@@ -18,7 +24,8 @@
  */
 export async function postChat(request, env) {
   try {
-    const { username, message } = await request.json();
+    const body = await request.json();
+    const { username, message, event } = body;
 
     if (!username || !message) {
       return Response.json(
@@ -34,17 +41,7 @@ export async function postChat(request, env) {
       .bind('minecraft', username, message)
       .run();
 
-      // 取得所有同步頻道
-      const channels = await env.DB.prepare(
-          'SELECT channel_id FROM sync_channels'
-      ).all();
-
-      const channelIds = channels.results.map((c) => c.channel_id);
-
-      // 如果沒有任何同步頻道，回退到環境變數的預設頻道
-      if (channelIds.length === 0 && env.DISCORD_CHANNEL_ID) {
-          channelIds.push(env.DISCORD_CHANNEL_ID);
-      }
+      const channelIds = await resolveDiscordChannelIds(body, env);
 
       if (channelIds.length === 0) {
           return Response.json(
@@ -53,44 +50,17 @@ export async function postChat(request, env) {
           );
       }
 
-      // 同時發送到所有頻道
-      const messageBody = JSON.stringify({
-          content: `**[MC] ${username}:** ${message}`,
+      // Only the Worker-owned allowlist is temporary. A forged duration hint is ignored.
+      const results = await sendDiscordMessages({
+        channelIds,
+        content: `**[MC] ${username}:** ${message}`,
+        env,
+        temporary: isTemporaryEvent(event),
       });
-
-    const token = env.DISCORD_TOKEN.trim();
-
-      const results = await Promise.allSettled(
-          channelIds.map((chId) =>
-              fetch(`https://discord.com/api/v10/channels/${chId}/messages`, {
-                  method: 'POST',
-                  headers: {
-                      'Content-Type': 'application/json',
-                    Authorization: `Bot ${token}`,
-                  },
-            body: messageBody,
-        })
-      )
-    );
-
-    const failures = [];
-    for (const [i, r] of results.entries()) {
-      if (r.status === 'rejected') {
-        console.error(`Channel ${channelIds[i]} rejected:`, r.reason);
-        failures.push(r);
-      } else if (!r.value.ok) {
-        const errBody = await r.value.text();
-        console.error(`Channel ${channelIds[i]} HTTP ${r.value.status}:`, errBody);
-        failures.push(r);
-      }
-    }
-      if (failures.length > 0) {
-          console.error(`Failed to send to ${failures.length}/${channelIds.length} channels`);
-    }
 
       return Response.json({
           success: true,
-          data: { sent: channelIds.length - failures.length, failed: failures.length },
+          data: results,
       });
   } catch (err) {
     console.error('postChat error:', err);
@@ -559,7 +529,32 @@ export async function postServerStatus(request, env) {
       await env.DB.batch(statements);
     }
 
-    return Response.json({ success: true });
+    const channelIds = await resolveDiscordChannelIds(body, env);
+    if (channelIds.length === 0 || statements.length === 0) {
+      return Response.json({
+        success: true,
+        data: { sent: 0, failed: 0, deletionScheduled: 0 },
+      });
+    }
+
+    const statusLines = [
+      '**Minecraft 伺服器狀態**',
+      body.status !== undefined ? `狀態：${body.status}` : null,
+      body.version !== undefined ? `版本：${body.version}` : null,
+      body.players_online !== undefined || body.players_max !== undefined
+        ? `玩家：${body.players_online ?? '?'} / ${body.players_max ?? '?'}`
+        : null,
+      body.tps !== undefined ? `TPS：${body.tps}` : null,
+    ].filter(Boolean);
+
+    const results = await sendDiscordMessages({
+      channelIds,
+      content: statusLines.join('\n'),
+      env,
+      temporary: true,
+    });
+
+    return Response.json({ success: true, data: results });
   } catch (err) {
     console.error('postServerStatus error:', err);
     return Response.json(
