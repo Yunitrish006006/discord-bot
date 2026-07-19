@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   getDiscordToken,
   getMinecraftApiKey,
+  getMinecraftApiKeys,
 } from '../src/config/secrets.js';
 import { authenticateMinecraft } from '../src/middleware/auth.js';
 import { processDeletionMessage } from '../src/queues/message-deletions.js';
@@ -25,6 +26,13 @@ test('canonical secret names take precedence and legacy names remain compatible'
     getMinecraftApiKey({ MC_API_KEY: ' legacy-api-key ' }),
     'legacy-api-key'
   );
+  assert.deepEqual(
+    getMinecraftApiKeys({
+      MINECRAFT_API_KEY: 'canonical-api-key',
+      MC_API_KEY: 'legacy-api-key',
+    }),
+    ['canonical-api-key', 'legacy-api-key']
+  );
   assert.equal(getMinecraftApiKey({}), '');
 });
 
@@ -36,6 +44,17 @@ test('Minecraft authentication accepts the deployed MC_API_KEY alias', () => {
     { MC_API_KEY: ' legacy-api-key ' }
   );
   assert.equal(authorized, null);
+
+  const legacyDuringRotation = authenticateMinecraft(
+    new Request('https://worker.example/api/mc/chat', {
+      headers: { 'X-API-Key': 'legacy-api-key' },
+    }),
+    {
+      MINECRAFT_API_KEY: 'new-api-key',
+      MC_API_KEY: 'legacy-api-key',
+    }
+  );
+  assert.equal(legacyDuringRotation, null);
 
   const missingConfiguration = authenticateMinecraft(
     new Request('https://worker.example/api/mc/chat', {
