@@ -1,8 +1,9 @@
 import {
-  isTemporaryEvent,
   resolveDiscordChannelIds,
+  sendDiscordAttachmentMessages,
   sendDiscordMessages,
 } from '../services/discord-messages.js';
+import { executeAdaptorPresence } from '../presence/binding.js';
 
 /**
  * Minecraft REST API 端點處理
@@ -25,7 +26,7 @@ import {
 export async function postChat(request, env) {
   try {
     const body = await request.json();
-    const { username, message, event } = body;
+    const { username, message } = body;
 
     if (!username || !message) {
       return Response.json(
@@ -50,12 +51,11 @@ export async function postChat(request, env) {
           );
       }
 
-      // Only the Worker-owned allowlist is temporary. A forged duration hint is ignored.
       const results = await sendDiscordMessages({
         channelIds,
         content: `**[MC] ${username}:** ${message}`,
         env,
-        temporary: isTemporaryEvent(event),
+        deleteAfterSeconds: body.delete_after_seconds,
       });
 
       return Response.json({
@@ -68,6 +68,51 @@ export async function postChat(request, env) {
       { success: false, error: 'Internal server error' },
       { status: 500 }
     );
+  }
+}
+
+/** POST /api/mc/attachments — authenticated multipart image/file upload. */
+export async function postAttachments(request, env) {
+  try {
+    const form = await request.formData();
+    const files = form.getAll('files').filter((value) =>
+      typeof value === 'object' && value !== null && typeof value.arrayBuffer === 'function'
+    );
+    let requestedChannels = [];
+    const rawChannels = form.get('channels');
+    if (typeof rawChannels === 'string' && rawChannels.trim()) {
+      requestedChannels = JSON.parse(rawChannels);
+    }
+    const channelIds = await resolveDiscordChannelIds(
+      { channels: requestedChannels },
+      env
+    );
+    if (channelIds.length === 0) {
+      return Response.json(
+        { success: false, error: 'No sync channels configured' },
+        { status: 400 }
+      );
+    }
+
+    const result = await sendDiscordAttachmentMessages({
+      channelIds,
+      content: String(form.get('content') || ''),
+      files,
+      env,
+    });
+    return Response.json({ success: result.failed === 0, data: result }, {
+      status: result.sent > 0 ? 200 : 502,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Invalid attachment request';
+    const status = message.includes('required')
+      || message.includes('at most')
+      || message.includes('exceeds')
+      || error instanceof SyntaxError
+      ? 400
+      : 500;
+    console.error('postAttachments error:', message);
+    return Response.json({ success: false, error: message }, { status });
   }
 }
 
@@ -529,11 +574,23 @@ export async function postServerStatus(request, env) {
       await env.DB.batch(statements);
     }
 
+    let presenceUpdated = false;
+    if (body.discord_presence !== undefined && env.ADAPTOR_PRESENCE) {
+      const presenceResponse = await executeAdaptorPresence(env, body.discord_presence);
+      presenceUpdated = presenceResponse.ok;
+      if (!presenceResponse.ok) {
+        console.error('adaptor_presence_update_failed', {
+          status: presenceResponse.status,
+          response: await presenceResponse.text(),
+        });
+      }
+    }
+
     const channelIds = await resolveDiscordChannelIds(body, env);
     if (channelIds.length === 0 || statements.length === 0) {
       return Response.json({
         success: true,
-        data: { sent: 0, failed: 0, deletionScheduled: 0 },
+        data: { sent: 0, failed: 0, deletionScheduled: 0, presenceUpdated },
       });
     }
 
@@ -551,12 +608,44 @@ export async function postServerStatus(request, env) {
       channelIds,
       content: statusLines.join('\n'),
       env,
-      temporary: true,
+      deleteAfterSeconds: body.delete_after_seconds,
     });
 
-    return Response.json({ success: true, data: results });
+    return Response.json({ success: true, data: { ...results, presenceUpdated } });
   } catch (err) {
     console.error('postServerStatus error:', err);
+    return Response.json(
+      { success: false, error: 'Internal server error' },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * POST /api/mc/presence
+ * 執行模組提供的 Discord Presence 指令；Worker 不推導顯示內容。
+ * Body: { discord_presence: { status, activity_name, activity_type } }
+ */
+export async function postPresence(request, env) {
+  try {
+    const body = await request.json();
+    if (body.discord_presence === undefined) {
+      return Response.json(
+        { success: false, error: 'Missing discord_presence instruction' },
+        { status: 400 }
+      );
+    }
+
+    const response = await executeAdaptorPresence(env, body.discord_presence);
+    const data = await response.json().catch(() => null);
+    return Response.json(
+      response.ok
+        ? { success: true, data }
+        : { success: false, error: data?.error || 'Presence update failed' },
+      { status: response.status }
+    );
+  } catch (err) {
+    console.error('postPresence error:', err);
     return Response.json(
       { success: false, error: 'Internal server error' },
       { status: 500 }

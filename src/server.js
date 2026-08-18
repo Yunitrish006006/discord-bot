@@ -5,6 +5,7 @@ import { handleDiscordInteraction } from './handlers/discord.js';
 import { handleMessageDeletionQueue } from './queues/message-deletions.js';
 import {
   postChat,
+  postAttachments,
   getMessages,
   ackMessages,
   getPlayers,
@@ -17,7 +18,15 @@ import {
   getSetting,
   putSetting,
   postServerStatus,
+  postPresence,
 } from './handlers/minecraft.js';
+import {
+  adaptorPresenceStub,
+  ensureAdaptorPresence,
+} from './presence/binding.js';
+
+export { AdaptorPresence } from './presence/adaptor-presence.js';
+export { ensureAdaptorPresence } from './presence/binding.js';
 
 const router = AutoRouter();
 
@@ -46,6 +55,7 @@ router.all('/api/mc/*', (request, env) => {
 
 // --- 聊天訊息 ---
 router.post('/api/mc/chat', postChat);
+router.post('/api/mc/attachments', postAttachments);
 router.get('/api/mc/messages', getMessages);
 router.post('/api/mc/messages/ack', ackMessages);
 
@@ -64,6 +74,7 @@ router.get('/api/mc/settings', getSettings);
 router.get('/api/mc/settings/:key', getSetting);
 router.put('/api/mc/settings/:key', putSetting);
 router.post('/api/mc/server/status', postServerStatus);
+router.post('/api/mc/presence', postPresence);
 
 // ===================================================
 // 健康檢查
@@ -71,6 +82,13 @@ router.post('/api/mc/server/status', postServerStatus);
 
 router.get('/health', () => {
   return Response.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+router.get('/presence/health', async (_request, env) => {
+  if (!env.ADAPTOR_PRESENCE) {
+    return Response.json({ configured: false, connected: false, ready: false }, { status: 503 });
+  }
+  return adaptorPresenceStub(env).fetch('https://presence.internal/ensure', { method: 'POST' });
 });
 
 // ===================================================
@@ -85,4 +103,7 @@ router.all('*', () => {
 export default {
   ...router,
   queue: handleMessageDeletionQueue,
+  scheduled(_controller, env, ctx) {
+    ctx.waitUntil(ensureAdaptorPresence(env));
+  },
 };
