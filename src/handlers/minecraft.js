@@ -4,6 +4,10 @@ import {
   sendDiscordMessages,
 } from '../services/discord-messages.js';
 import { executeAdaptorPresence } from '../presence/binding.js';
+import {
+  completeAccountBinding,
+  unlinkMinecraftAccount,
+} from '../services/account-bindings.js';
 
 /**
  * Minecraft REST API 端點處理
@@ -223,7 +227,7 @@ export async function getPlayer(request, env) {
 
     if (!player) {
       return Response.json(
-        { success: false, error: 'Player not found' },
+        { success: false, error: 'Player not found', code: 'not_linked' },
         { status: 404 }
       );
     }
@@ -246,67 +250,76 @@ export async function getPlayer(request, env) {
 export async function bindPlayer(request, env) {
   try {
     const { mc_uuid, mc_name, bind_code } = await request.json();
-
-    if (!mc_uuid || !mc_name || !bind_code) {
-      return Response.json(
-        { success: false, error: 'Missing mc_uuid, mc_name, or bind_code' },
-        { status: 400 }
-      );
+    const result = await completeAccountBinding({
+      db: env.DB,
+      env,
+      minecraftUuid: mc_uuid,
+      minecraftName: mc_name,
+      bindCode: bind_code,
+    });
+    if (result.status === 'bound') {
+      return Response.json({
+        success: true,
+        data: {
+          discord_id: result.discordId,
+          discord_name: result.discordName,
+          mc_uuid: result.minecraftUuid,
+          mc_name: result.minecraftName,
+        },
+      });
     }
 
-    // 查找持有此 bind_code 的記錄
-    const binding = await env.DB.prepare(
-      'SELECT * FROM player_bindings WHERE bind_code = ?'
-    )
-      .bind(bind_code)
-      .first();
+    const failures = {
+      invalid_request: [400, 'Invalid Minecraft identity or bind code', 'invalid_request'],
+      invalid_or_expired: [404, 'Invalid or expired bind code', 'invalid_or_expired'],
+      minecraft_name_mismatch: [409, 'Minecraft account does not match the requested binding', 'minecraft_name_mismatch'],
+      minecraft_already_bound: [409, 'Minecraft account is already bound', 'minecraft_already_bound'],
+      rate_limited: [429, 'Too many binding attempts', 'rate_limited'],
+      unavailable: [503, 'Account binding is not configured', 'unavailable'],
+    };
+    const [status, error, code] = failures[result.status] || failures.unavailable;
+    const headers = result.retryAfterSeconds
+      ? { 'Retry-After': String(result.retryAfterSeconds) }
+      : undefined;
+    const payload = { success: false, error, code };
+    if (result.retryAfterSeconds) payload.retry_after_seconds = result.retryAfterSeconds;
+    return Response.json(payload, { status, headers });
+  } catch (err) {
+    console.error('bindPlayer error');
+    return Response.json(
+      { success: false, error: 'Internal server error', code: 'internal_error' },
+      { status: 500 }
+    );
+  }
+}
 
-    if (!binding) {
+/** DELETE /api/mc/players/:mc_uuid — 由登入玩家的伺服器權威 UUID 解除綁定。 */
+export async function deletePlayerBinding(request, env) {
+  try {
+    const result = await unlinkMinecraftAccount({
+      db: env.DB,
+      minecraftUuid: request.params.mc_uuid,
+    });
+    if (result.status === 'unlinked') {
+      return Response.json({
+        success: true,
+        data: { discord_name: result.discordName },
+      });
+    }
+    if (result.status === 'not_linked') {
       return Response.json(
-        { success: false, error: 'Invalid bind code' },
+        { success: false, error: 'Player is not linked', code: 'not_linked' },
         { status: 404 }
       );
     }
-
-    // 檢查是否過期（10 分鐘）
-    const codeTime = new Date(binding.bind_code_at + 'Z').getTime();
-    const now = Date.now();
-    if (now - codeTime > 10 * 60 * 1000) {
-      // 清除過期的 code
-      await env.DB.prepare(
-        'UPDATE player_bindings SET bind_code = NULL, bind_code_at = NULL WHERE id = ?'
-      )
-        .bind(binding.id)
-        .run();
-
-      return Response.json(
-        { success: false, error: 'Bind code has expired' },
-        { status: 410 }
-      );
-    }
-
-    // 完成綁定
-    await env.DB.prepare(
-      `UPDATE player_bindings
-       SET mc_uuid = ?, mc_name = ?, bind_code = NULL, bind_code_at = NULL, bound_at = datetime('now')
-       WHERE id = ?`
-    )
-      .bind(mc_uuid, mc_name, binding.id)
-      .run();
-
-    return Response.json({
-      success: true,
-      data: {
-        discord_id: binding.discord_id,
-        discord_name: binding.discord_name,
-        mc_uuid,
-        mc_name,
-      },
-    });
-  } catch (err) {
-    console.error('bindPlayer error:', err);
     return Response.json(
-      { success: false, error: 'Internal server error' },
+      { success: false, error: 'Invalid Minecraft UUID', code: 'invalid_request' },
+      { status: 400 }
+    );
+  } catch (_error) {
+    console.error('deletePlayerBinding error');
+    return Response.json(
+      { success: false, error: 'Internal server error', code: 'internal_error' },
       { status: 500 }
     );
   }

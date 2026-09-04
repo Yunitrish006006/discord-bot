@@ -11,6 +11,7 @@ import {
   getPlayers,
   getPlayer,
   bindPlayer,
+  deletePlayerBinding,
   getInventory,
   putInventory,
   patchInventoryItem,
@@ -63,6 +64,7 @@ router.post('/api/mc/messages/ack', ackMessages);
 router.get('/api/mc/players', getPlayers);
 router.post('/api/mc/players/bind', bindPlayer);
 router.get('/api/mc/players/:mc_uuid', getPlayer);
+router.delete('/api/mc/players/:mc_uuid', deletePlayerBinding);
 
 // --- 玩家背包 ---
 router.get('/api/mc/inventory/:mc_uuid', getInventory);

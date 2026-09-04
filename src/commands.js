@@ -19,6 +19,7 @@ export const CommandNames = {
   STATUS: 'status',
   PLAYERS: 'players',
   BIND: 'bind',
+  UNBIND: 'unbind',
     SETCHANNEL: 'setchannel',
     REMOVECHANNEL: 'removechannel',
     TAG: 'tag',
@@ -48,7 +49,12 @@ export const COMMANDS = [
   },
   {
     name: CommandNames.PLAYERS,
-    description: '查詢線上玩家列表',
+    description: '查詢已綁定玩家列表（管理員）',
+    default_member_permissions: '32', // MANAGE_GUILD
+  },
+  {
+    name: CommandNames.UNBIND,
+    description: '解除目前 Discord 帳號與 Minecraft 帳號的綁定',
   },
   {
     name: CommandNames.BIND,

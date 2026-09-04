@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS player_bindings (
   discord_name TEXT NOT NULL,
   mc_uuid      TEXT UNIQUE,
   mc_name      TEXT,
-  bind_code    TEXT,           -- 一次性驗證碼（綁定完成後清除）
+  bind_code    TEXT,           -- 一次性驗證碼的 HMAC-SHA-256 digest（完成後清除）
   bind_code_at TEXT,           -- 驗證碼產生時間
   bound_at     TEXT            -- 綁定完成時間
 );
@@ -32,6 +32,22 @@ CREATE INDEX IF NOT EXISTS idx_player_bindings_mc_uuid
 
 CREATE INDEX IF NOT EXISTS idx_player_bindings_bind_code
   ON player_bindings (bind_code);
+
+-- 每個伺服器權威 Minecraft UUID 的綁定嘗試視窗。
+CREATE TABLE IF NOT EXISTS binding_attempts (
+  mc_uuid           TEXT PRIMARY KEY,
+  window_started_at INTEGER NOT NULL,
+  attempt_count     INTEGER NOT NULL
+);
+
+-- 已驗證 Discord interaction 的短期收據，阻擋簽名請求重放。
+CREATE TABLE IF NOT EXISTS discord_interaction_receipts (
+  interaction_id TEXT PRIMARY KEY,
+  received_at    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_discord_interaction_receipts_received_at
+  ON discord_interaction_receipts (received_at);
 
 -- 玩家背包物品
 CREATE TABLE IF NOT EXISTS player_inventory (

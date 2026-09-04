@@ -5,6 +5,12 @@ import {
 } from 'discord-interactions';
 import { CommandNames } from '../commands.js';
 import { getDiscordToken } from '../config/secrets.js';
+import {
+  beginAccountBinding,
+  unlinkDiscordAccount,
+} from '../services/account-bindings.js';
+
+const MANAGE_GUILD_PERMISSION = 32n;
 
 /**
  * 處理 Discord 互動（Slash Commands + Message Components）
@@ -38,7 +44,7 @@ export async function handleDiscordInteraction(interaction, env) {
 // ===================================================
 
 async function handleSlashCommand(interaction, env) {
-  const { data, member } = interaction;
+  const { data } = interaction;
   const commandName = data.name;
 
   switch (commandName) {
@@ -52,6 +58,8 @@ async function handleSlashCommand(interaction, env) {
       return handlePlayersCommand(interaction, env);
     case CommandNames.BIND:
       return handleBindCommand(interaction, env);
+    case CommandNames.UNBIND:
+      return handleUnbindCommand(interaction, env);
       case CommandNames.SETCHANNEL:
           return handleSetChannelCommand(interaction, env);
       case CommandNames.REMOVECHANNEL:
@@ -202,6 +210,9 @@ async function handleStatusCommand(interaction, env) {
 
 // /players — 查詢線上玩家列表（含分頁按鈕）
 async function handlePlayersCommand(interaction, env) {
+  if (!hasPermission(interaction, MANAGE_GUILD_PERMISSION)) {
+    return ephemeralMessage('❌ 只有具備「管理伺服器」權限的成員可以查詢綁定列表。');
+  }
   return buildPlayersResponse(env, 0);
 }
 
@@ -215,55 +226,54 @@ async function handleBindCommand(interaction, env) {
     interaction.user?.username;
 
   try {
-    // 檢查是否已綁定
-    const existing = await env.DB.prepare(
-      'SELECT * FROM player_bindings WHERE discord_id = ?'
-    )
-      .bind(discordId)
-      .first();
-
-    if (existing && existing.mc_uuid) {
-      return Response.json({
-        type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-        data: {
-          content: `⚠️ 你已經綁定了 Minecraft 帳號 **${existing.mc_name}**\n若要重新綁定，請先解除綁定。`,
-          flags: InteractionResponseFlags.EPHEMERAL,
-        },
-      });
+    const result = await beginAccountBinding({
+      db: env.DB,
+      env,
+      discordId,
+      discordName,
+      minecraftName: mcUsername,
+    });
+    if (result.status === 'created') {
+      return ephemeralMessage(
+        `🔗 綁定流程已啟動！\n\n請用 Minecraft 帳號 **${mcUsername}** 登入伺服器，並執行：\n\`\`\`\n/discordlink verify ${result.code}\n\`\`\`\n⏰ 驗證碼將在 ${Math.floor(result.expiresInSeconds / 60)} 分鐘後失效；請勿貼到公開聊天。`
+      );
     }
-
-    // 產生 6 位數驗證碼
-    const bindCode = generateBindCode();
-
-    // Upsert bind record
-    await env.DB.prepare(
-      `INSERT INTO player_bindings (discord_id, discord_name, mc_name, bind_code, bind_code_at)
-       VALUES (?, ?, ?, ?, datetime('now'))
-       ON CONFLICT (discord_id) DO UPDATE SET
-         discord_name = excluded.discord_name,
-         mc_name = excluded.mc_name,
-         bind_code = excluded.bind_code,
-         bind_code_at = excluded.bind_code_at`
-    )
-      .bind(discordId, discordName, mcUsername, bindCode)
-      .run();
-
-    return Response.json({
-      type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-      data: {
-        content: `🔗 綁定流程已啟動！\n\n請在 Minecraft 中執行以下指令完成驗證：\n\`\`\`\n/verify ${bindCode}\n\`\`\`\n⏰ 驗證碼將在 10 分鐘後失效。`,
-        flags: InteractionResponseFlags.EPHEMERAL,
-      },
-    });
+    if (result.status === 'already_bound') {
+      return ephemeralMessage(
+        `⚠️ 你已經綁定 Minecraft 帳號 **${result.minecraftName}**。若要更換，請先執行 \`/unbind\`。`
+      );
+    }
+    if (result.status === 'cooldown') {
+      return ephemeralMessage(`⏳ 請等待 ${result.retryAfterSeconds} 秒後再產生新的驗證碼。`);
+    }
+    if (result.status === 'invalid_request') {
+      return ephemeralMessage('❌ Minecraft 使用者名稱格式不正確。');
+    }
+    return ephemeralMessage('❌ 帳號綁定目前未設定或暫時無法使用。');
   } catch (err) {
-    console.error('Failed to create bind:', err);
-    return Response.json({
-      type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-      data: {
-        content: '❌ 綁定失敗，請稍後再試',
-        flags: InteractionResponseFlags.EPHEMERAL,
-      },
-    });
+    console.error('Failed to create account binding');
+    return ephemeralMessage('❌ 綁定失敗，請稍後再試。');
+  }
+}
+
+// /unbind — 由已簽名的 Discord 互動解除目前使用者的綁定
+async function handleUnbindCommand(interaction, env) {
+  const discordId = interaction.member?.user?.id || interaction.user?.id;
+  try {
+    const result = await unlinkDiscordAccount({ db: env.DB, discordId });
+    if (result.status === 'unlinked') {
+      return ephemeralMessage(`✅ 已解除 Minecraft 帳號 **${result.minecraftName}** 的綁定。`);
+    }
+    if (result.status === 'not_linked') {
+      return ephemeralMessage('ℹ️ 你的 Discord 帳號目前沒有綁定 Minecraft 帳號。');
+    }
+    if (result.status === 'cancelled') {
+      return ephemeralMessage('✅ 已取消尚未完成的 Minecraft 帳號綁定。');
+    }
+    return ephemeralMessage('❌ 無法識別 Discord 帳號。');
+  } catch (_error) {
+    console.error('Failed to remove account binding');
+    return ephemeralMessage('❌ 解除綁定失敗，請稍後再試。');
   }
 }
 
@@ -276,6 +286,9 @@ async function handleMessageComponent(interaction, env) {
 
   // 分頁按鈕：players_page_{offset}
   if (customId.startsWith('players_page_')) {
+    if (!hasPermission(interaction, MANAGE_GUILD_PERMISSION)) {
+      return ephemeralMessage('❌ 你沒有查詢綁定列表的權限。');
+    }
     const offset = parseInt(customId.replace('players_page_', ''), 10) || 0;
     return buildPlayersResponse(env, offset, true);
   }
@@ -314,10 +327,6 @@ function getOptionValue(options, name) {
   if (!options) return null;
   const option = options.find((o) => o.name === name);
   return option ? option.value : null;
-}
-
-function generateBindCode() {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
 }
 
 const PAGE_SIZE = 10;
@@ -379,19 +388,23 @@ async function buildPlayersResponse(env, offset, isUpdate = false) {
       ? InteractionResponseType.UPDATE_MESSAGE
       : InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE;
 
+    const data = {
+      embeds: [
+        {
+          title: '👥 已綁定玩家列表',
+          description,
+          color: 0x5865f2,
+          footer: { text: `第 ${currentPage} / ${totalPages} 頁 · 共 ${totalCount} 位玩家` },
+        },
+      ],
+      components,
+      allowed_mentions: { parse: [] },
+    };
+    if (!isUpdate) data.flags = InteractionResponseFlags.EPHEMERAL;
+
     return Response.json({
       type: responseType,
-      data: {
-        embeds: [
-          {
-            title: '👥 已綁定玩家列表',
-            description,
-            color: 0x5865f2,
-            footer: { text: `第 ${currentPage} / ${totalPages} 頁 · 共 ${totalCount} 位玩家` },
-          },
-        ],
-        components,
-      },
+      data,
     });
   } catch (err) {
     console.error('Failed to fetch players:', err);
@@ -407,6 +420,25 @@ async function buildPlayersResponse(env, offset, isUpdate = false) {
       },
     });
   }
+}
+
+function hasPermission(interaction, permission) {
+  try {
+    return (BigInt(interaction.member?.permissions || '0') & permission) === permission;
+  } catch (_error) {
+    return false;
+  }
+}
+
+function ephemeralMessage(content) {
+  return Response.json({
+    type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+    data: {
+      content,
+      flags: InteractionResponseFlags.EPHEMERAL,
+      allowed_mentions: { parse: [] },
+    },
+  });
 }
 
 // ===================================================

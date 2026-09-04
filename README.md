@@ -13,6 +13,30 @@ Authenticated tooling can upload up to 10 files per Discord message through
 parts, optional `content`, and optional `channels` as a JSON array. The endpoint
 uses the same Minecraft API key and configured-channel fallback as chat.
 
+## Discord ↔ Minecraft account linking
+
+Account linking is a two-sided proof of control:
+
+1. A Discord user runs `/bind <mc_username>` and receives an ephemeral eight-character code.
+2. That exact Minecraft account logs in and runs `/discordlink verify <code>`.
+3. TotemDiscordBridge supplies the authenticated player's UUID and current name to
+   `POST /api/mc/players/bind` with the Minecraft API key.
+4. The Worker atomically consumes the code and stores the one-to-one Discord ID ↔ Minecraft UUID
+   relationship in D1.
+
+Codes expire after ten minutes, are generated with Web Crypto, and are stored only as an
+HMAC-SHA-256 digest. Issuance has a short cooldown and verification is limited per Minecraft UUID.
+The requested Minecraft name must match the logged-in account. `/unbind` on Discord and
+`/discordlink unlink` in Minecraft can each remove only the caller's own mapping. `/players` is
+restricted to members with Manage Server and its response is ephemeral.
+
+Signed Discord interaction timestamps must be within five minutes, and each command/component
+interaction ID is atomically claimed in D1 once. This prevents a captured `/unbind` request from
+being replayed against a later binding.
+
+Never paste a code into ordinary Minecraft chat: chat is public bridge content. The linking flow
+uses a slash command so the code is neither broadcast nor stored as a chat message.
+
 The production module currently marks player join, first join, player leave, death-backpack
 creation/recovery, and server-status notifications for deletion after 600 seconds. Change that
 policy in TotemDiscordBridge, not in this Worker.
@@ -70,6 +94,13 @@ npx wrangler secret put MINECRAFT_API_KEY
 
 Existing deployments that still use the legacy names `DISCORD_BOT_TOKEN` and `MC_API_KEY` remain supported. `DISCORD_TOKEN` takes precedence over its legacy alias. Minecraft authentication accepts both configured API keys so the canonical key can be added and tested before the legacy key is retired.
 
+Apply the D1 schema before deploying a Worker that enables account linking. The command is
+idempotent and adds the `binding_attempts` rate-limit table to existing databases:
+
+```sh
+npm run db:migrate:remote
+```
+
 Successful temporary-message scheduling and terminal deletion emit the structured log markers `discord_message_deletion_scheduled` and `discord_message_deletion_terminal`. Their payloads contain only Discord channel/message IDs, delay or HTTP status; credentials are never logged.
 
 Then verify and deploy:
@@ -78,6 +109,10 @@ Then verify and deploy:
 npm test
 npm run check
 npm run deploy
+npm run register
 ```
+
+Register commands after the Worker deployment so `/unbind` is never visible before its handler is
+live. Install the matching TotemDiscordBridge JAR in the same maintenance window.
 
 For the production smoke test, trigger one module-marked event, record its Discord message ID and creation time, and confirm that it no longer exists shortly after the module-selected delay. Also send ordinary Minecraft chat and confirm that it remains present.
